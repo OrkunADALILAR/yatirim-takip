@@ -63,7 +63,7 @@ function periodFrom() {
   const t = today();
   return ui.period === 'year' ? `${+t.slice(0, 4) - 1}-12-31` : ui.period === '12' ? H.addDays(t, -365) : ui.period === '3' ? H.addDays(t, -91) : ui.period === '1' ? H.addDays(t, -30) : null;
 }
-const setupHtml = () => (APP ? '<div class="note"><span>Deneme sayfasında kayıtlarınız varsa orada “Tanımlar” ekranından yedek alın, sonra bu düğmeyle buraya yükleyin.</span><button class="link" data-do="restore">Yedekten yükle</button></div>' : '') + (!S.platforms.length
+const setupHtml = () => (APP ? '<div class="note"><span>Deneme sayfasında kayıtlarınız varsa orada “Tanımlar” ekranından “Yedeği kopyala”ya dokunun, sonra bu düğmeyle buraya yapıştırın.</span><button class="link" data-do="restore">Yedekten yükle</button></div>' : '') + (!S.platforms.length
   ? `<div class="empty"><h2>Önce listelerinizi tanımlayın</h2><p>Kullandığınız platformları ve yatırım enstrümanlarını bir kez ekleyin. İşlem girerken bunları listeden seçeceksiniz.</p><button class="go" data-do="goto-tanim">Tanımlara git</button></div>`
   : `<div class="empty"><h2>Bugünkü mevcutlarınızla başlayın</h2><p>Hisse, fon, altın, BES ve nakit için bugünkü miktar ya da değeri açılış olarak girin. Vadeli mevduat ve tahvilleri gerçek alış tarihleriyle “İşlem ekle”den girebilirsiniz.</p><button class="go" data-do="open">Açılış değeri gir</button> <button class="ln" data-do="new">İşlem ekle</button></div>`);
 
@@ -253,7 +253,7 @@ function tanim() {
   <div class="top" style="margin-top:32px"><h2>Para birimleri</h2></div>${S.currencies.map(c => `<div class="row"><div>${esc(c)}</div>${c === 'TRY' ? '' : `<button class="link" data-do="delcur" data-c="${esc(c)}" aria-label="${esc(c)} sil">Sil</button>`}</div>`).join('')}
   <form id="curf" class="row"><input id="c-code" maxlength="3" placeholder="JPY" aria-label="Üç harfli para birimi kodu" autocomplete="off" style="text-align:start"><button class="ln">Para birimi ekle</button></form></div></div></section>
   <section class="band"><h2>Yedek</h2><p>${APP ? `Kayıtlarınız yalnızca bu cihazın hafızasında durur, hiçbir yere gönderilmez. Uygulamayı ana ekrandan silerseniz kaybolur; düzenli yedek alıp Dosyalar'a kaydedin. ${lastBackup() ? `Son yedek: ${dt(lastBackup())}.` : 'Henüz yedek alınmadı.'}` : 'Kayıtlarınız yalnızca bu cihazda, bu tarayıcının hafızasında durur. Tarayıcı verileri silinirse kaybolur; düzenli yedek alın.'}</p>
-  <div class="act"><button class="ln" data-do="backup">Yedek dosyası al</button><button class="ln" data-do="csv">İşlemleri Excel için al (CSV)</button><button class="ln" data-do="restore">Yedekten geri yükle</button><button class="ln" data-do="wipe">Tümünü sil</button></div></section>`;
+  <div class="act"><button class="ln" data-do="backup">Yedek dosyası al</button><button class="ln" data-do="copyBackup">Yedeği kopyala</button><button class="ln" data-do="csv">İşlemleri Excel için al (CSV)</button><button class="ln" data-do="restore">Yedekten geri yükle</button><button class="ln" data-do="wipe">Tümünü sil</button></div></section>`;
 }
 
 /* ---------- Pencereler ---------- */
@@ -462,6 +462,30 @@ async function saveFile(filename, text, type) {
     return false;
   }
 }
+/* Yedekten yükleme: dosya seçerek ya da kopyalanan yedeği yapıştırarak. Sonuç pencerenin içinde yazar. */
+function openRestore() {
+  openDlg(`<div class="top"><h2 id="dlgt">Yedekten yükle</h2><button data-do="close">Vazgeç</button></div>
+  <p><b>Yapıştırarak:</b> eski sayfada “Tanımlar” ekranında “Yedeği kopyala”ya dokunun, buraya dönüp kutuya uzun basın ve Yapıştır'ı seçin.</p>
+  <textarea id="paste" rows="5" aria-label="Kopyalanan yedek" placeholder="Yedeği buraya yapıştırın" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+  <p class="err" id="r-msg" role="alert" hidden></p>
+  <div class="act"><button class="go" data-do="paste">Yapıştırılanı yükle</button><button class="ln" data-do="pick">Dosya seç</button></div>`);
+}
+function restoreMsg(m) { if (!$('r-msg')) return; $('r-msg').textContent = m; $('r-msg').hidden = !m; }
+function restoreText(x) {
+  x = x.replace(/^\uFEFF/, '').trim();
+  if (!x) return restoreMsg('Yedek boş görünüyor. Önce yedeği yapıştırın ya da dosyasını seçin.');
+  let n = null;
+  try { n = JSON.parse(x); } catch { return restoreMsg(x[0] === '{' ? 'Yedek eksik kopyalanmış görünüyor. Yeniden kopyalayıp yapıştırın. Kayıtlarınız değişmedi.' : 'Bu bir yedek değil. Kayıtlarınız değişmedi.'); }
+  if (!valid(n)) return restoreMsg('Bu dosya geçerli bir yedek değil. Kayıtlarınız değişmedi.');
+  n = H.migrate(n);
+  const bad = problem(n); if (bad) return restoreMsg(`Yedekte tutarsız bir kayıt var: ${bad} Kayıtlarınız değişmedi.`);
+  $('dlg').close(); commit(n, `Yedek yüklendi: ${n.txs.length} işlem`);
+}
+/* Panoya yazar; izin yoksa metni seçili bir kutuda gösterir */
+async function copyText(text, done) {
+  try { await navigator.clipboard.writeText(text); toast(done); return; } catch {}
+  openDlg(`<div class="top"><h2 id="dlgt">Yedeği kopyalayın</h2><button data-do="close">Kapat</button></div><p>“Kopyala”ya dokunun. Olmazsa kutuya uzun basıp Tümünü Seç ve Kopyala'yı seçin.</p><textarea id="raw" rows="8" readonly aria-label="Yedek">${esc(text)}</textarea><div class="act"><button class="go" data-do="copy">Kopyala</button></div>`);
+}
 function csv() {
   const c = x => { let t = String(x ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }, n = x => x == null ? '' : String(x).replace('.', ',');
   return '\ufeff' + [['Tarih', 'Yön', 'Enstrüman', 'Kod', 'Tür', 'Platform', 'Tutar', 'Para birimi', 'İşlem kuru', 'Adet', 'Nominal', 'Faiz %', 'Stopaj %', 'Vade', 'Açılış maliyeti', 'Not'],
@@ -480,8 +504,13 @@ const DO = {
   wipe: () => openDlg('<h2 id="dlgt">Tüm kayıtlar silinsin mi?</h2><p>İşlemler, tanımlar, fiyatlar ve kurlar silinir. Önce yedek almanızı öneririz.</p><div class="act"><button class="go" data-do="wipeyes">Tümünü sil</button><button class="ln" data-do="close">Vazgeç</button></div>'),
   wipeyes: () => { closeDlg(); ui.plat = ''; commit(H.empty(), 'Tüm kayıtlar silindi'); },
   backup: async () => { if (await saveFile(`yatirim-yedek-${today()}.json`, JSON.stringify(S, null, 1), 'application/json')) { try { localStorage.setItem(BACKUP, today()); } catch {} if (APP) { render(); toast('Yedek alındı'); } } },
-  csv: () => saveFile(`yatirim-islemler-${today()}.csv`, csv(), 'text/csv'), restore: () => $('file').click(),
-  copy: async () => { try { await navigator.clipboard.writeText($('raw').value); toast('Kopyalandı'); } catch { $('raw').select(); } }
+  csv: () => saveFile(`yatirim-islemler-${today()}.csv`, csv(), 'text/csv'), restore: openRestore, pick: () => $('file').click(), paste: () => restoreText($('paste').value),
+  copyBackup: () => copyText(JSON.stringify(S), 'Yedek kopyalandı. Uygulamada “Yedekten yükle”ye dokunup yapıştırın.'),
+  copy: async () => {
+    const el = $('raw'); let ok = false;
+    try { await navigator.clipboard.writeText(el.value); ok = true; } catch { el.focus(); el.setSelectionRange(0, el.value.length); try { ok = document.execCommand('copy'); } catch {} }
+    if (ok) { $('dlg').close(); toast('Kopyalandı'); }
+  }
 };
 
 /* ---------- Çizim ve olaylar ---------- */
@@ -539,11 +568,11 @@ document.addEventListener('change', e => {
   if (t.id === 'f-plat') { ui.plat = t.value; render(); }
   if (t.id === 'f-side') { ui.side = t.value; $('txbody').innerHTML = txRows(); }
   if (t.id === 'f-base') { S.base = t.value; saveOk = store.save(S); render(); }
-  if (t.id === 'file' && t.files[0]) t.files[0].text().then(x => {
-    let n = null; try { n = JSON.parse(x); } catch {}
-    t.value = '';
-    if (valid(n) && !H.validate(n)) commit(H.migrate(n), `Yedek yüklendi: ${n.txs.length} işlem`); else toast('Bu dosya geçerli bir yedek değil. Kayıtlarınız değişmedi.');
-  });
+  if (t.id === 'file') {
+    const f = t.files[0]; if (!f) return;
+    restoreMsg(`${f.name} okunuyor…`);
+    f.text().then(restoreText, () => restoreMsg('Dosya okunamadı. iCloud\'da duruyorsa önce Dosyalar\'da indirin ya da yedeği aşağıya yapıştırın.')).finally(() => { t.value = ''; });
+  }
   if (!draft || !$('dlg').contains(t)) return;
   if (t.dataset.num != null) { const x = H.parseNum(t.value); if (!isNaN(x)) t.value = draft[t.id] = nf(x, 8); }
   if (t.name === 'ckind') { draft.freq = t.value === 'yok' ? '0' : draft.cur === 'TRY' || draft.dcur === 'TRY' ? '182' : '6'; draft.kind === 'tx' ? drawTx(t.id) : drawDef(); $(t.id).focus(); return; }
